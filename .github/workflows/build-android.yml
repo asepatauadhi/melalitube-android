@@ -1,0 +1,113 @@
+name: Build Melalitube Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Expose Android SDK build-tools on PATH
+        run: |
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+          echo "$BUILD_TOOLS_DIR" >> "$GITHUB_PATH"
+
+      - name: Build minified release APK with Gradle (R8 + shrinkResources)
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Align & Sign Melalitube-Android.apk
+        run: |
+          mkdir -p out
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          ls -lh "$UNSIGNED_APK"
+
+          keytool -genkeypair -v \
+            -keystore melalitube-android.jks \
+            -storepass melalitube-adhi \
+            -keypass melalitube-adhi \
+            -alias melalitube \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Melalitube Android by Adhi, OU=Melalitube, O=Adhi, L=Bali, C=ID"
+
+          zipalign -p -f 4 "$UNSIGNED_APK" out/aligned.apk
+          apksigner sign \
+            --ks melalitube-android.jks \
+            --ks-pass pass:melalitube-adhi \
+            --key-pass pass:melalitube-adhi \
+            --ks-key-alias melalitube \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out out/Melalitube-Android.apk \
+            out/aligned.apk
+
+          apksigner verify --verbose out/Melalitube-Android.apk
+          aapt dump badging out/Melalitube-Android.apk | head -n 25
+          ls -lh out/Melalitube-Android.apk
+
+      - name: Upload Melalitube-Android.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Melalitube-Android-apk
+          path: out/Melalitube-Android.apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.release_tag || 'v1.0.0' }}"
+          SIZE_KB=$(python3 -c "import os; print(f'{os.path.getsize(\"out/Melalitube-Android.apk\")/1024:.1f}')")
+          NOTES=$(cat <<EOF
+          # Melalitube Android ${TAG} — by Adhi
+
+          Port **Melalitube** khusus **HP Android** menggunakan UI asli YouTube Android mobile (`m.youtube.com`) dengan seluruh fitur mod Melalitube + ukuran super kecil (**${SIZE_KB} KB**)!
+
+          ### Fitur Utama
+          - **UI Asli YouTube Android Mobile**: Home, Shorts, Subscriptions, You, Pencarian, Komentar & Fullscreen Landscape.
+          - **Melalitube Premium (Fitur YT Premium Gratis)**:
+            - **AdBlocker Dual-Layer** (Native HTTP blocker + JSON/DOM ad stripper — bebas iklan video, beranda & Shorts)
+            - **Putar di Latar Belakang & Layar Mati** (*Android Foreground MediaPlayback Service* — audio tetap jalan walau layar mati)
+            - **Picture-in-Picture (PiP) Native Android** (otomatis saat tekan Home & tombol PiP cepat)
+            - **Jump Ahead & Melalitube SponsorSkip** (SponsorBlock otomatis + tombol Lompat ke Sorotan)
+            - **Kontrol Kecepatan Putar hingga 4x**
+            - **Putar Tanpa Henti** (matikan jeda "Masih menonton?")
+            - **Sembunyikan Promo & Popup YouTube Premium**
+          - **Layar Login Awal Modern**: Background gelap modern + 36 teks **"Adhi"** tersebar & teks **"nyen kel melali jani?"**.
+          - **Logo Melalitube di Pengaturan + Roast YouTube Premium**: Teks **"Why would u need yt premium, when u have melalitube"** dengan **logo YouTube sedih**.
+          - **Animasi UI Gaya iOS Super Smooth (Anti-Lag)** & **Kredit Penuh untuk Adhi**.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/Melalitube-Android.apk --clobber
+            gh release edit "$TAG" --title "Melalitube Android ${TAG} (by Adhi)" --notes "$NOTES"
+          else
+            gh release create "$TAG" out/Melalitube-Android.apk --title "Melalitube Android ${TAG} (by Adhi)" --notes "$NOTES"
+          fi
