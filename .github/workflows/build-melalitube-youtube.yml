@@ -80,11 +80,17 @@ jobs:
           ls -lh work/youtube-stock.apk out/Melalitube-YouTube-v21.35.448-arm64.apk
           apksigner verify --verbose out/Melalitube-YouTube-v21.35.448-arm64.apk
           aapt dump badging out/Melalitube-YouTube-v21.35.448-arm64.apk | head -n 30
-          python3 -c '
-          import json
+          python3 - <<'PYEOF'
+          import json, sys
           r = json.load(open("out/patch-report.json"))
-          print("Report keys:", list(r.keys()) if isinstance(r, dict) else type(r))
-          '
+          ok = r.get("success")
+          applied = r.get("appliedPatches", [])
+          failed = r.get("failedPatches", [])
+          print(f"Patch success: {ok} | Applied: {len(applied)} | Failed: {len(failed)}")
+          if failed:
+              print("FAILED PATCHES:", failed)
+              sys.exit(1)
+          PYEOF
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -98,36 +104,42 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.release_tag || 'v21.35.448' }}
         run: |
-          TAG="${{ github.event.inputs.release_tag || 'v21.35.448' }}"
-          STOCK_MB=$(python3 -c "import os; print(f'{os.path.getsize(\"work/youtube-stock.apk\")/1024/1024:.2f}')")
-          OUT_MB=$(python3 -c "import os; print(f'{os.path.getsize(\"out/Melalitube-YouTube-v21.35.448-arm64.apk\")/1024/1024:.2f}')")
-          NOTES=$(cat <<EOF
-          # Melalitube Android Native ${TAG} — by Adhi
+          python3 - <<'PYEOF'
+          import json, os, pathlib
+          tag = os.environ["TAG"]
+          stock_mb = os.path.getsize("work/youtube-stock.apk") / 1024 / 1024
+          out_mb = os.path.getsize("out/Melalitube-YouTube-v21.35.448-arm64.apk") / 1024 / 1024
+          rep = json.load(open("out/patch-report.json"))
+          applied_count = len(rep.get("appliedPatches", []))
+          notes = f"""# Melalitube Android Native {tag} — by Adhi
 
-          **100% Native APK YouTube Android Asli (`v21.35.448`)** — **BUKAN WebView**, dipatch penuh menggunakan **Morphe v2.7.0** + Rebrand kustom **Melalitube by Adhi**!
+          **100% Native APK YouTube Android Asli (`v21.35.448`)** — **BUKAN WebView**, dipatch penuh menggunakan **Morphe v2.7.0** ({applied_count} patch aktif, 0 gagal) + Rebrand kustom **Melalitube by Adhi**!
 
           ### Ukuran Teroptimasi (`arm64-v8a`)
-          - Base YouTube Universal: **${STOCK_MB} MiB** → **Melalitube Native (`arm64-v8a`)**: **${OUT_MB} MiB**
+          - Base YouTube Universal: **{stock_mb:.2f} MiB** → **Melalitube Native (`arm64-v8a`)**: **{out_mb:.2f} MiB** (hemat {stock_mb - out_mb:.2f} MiB!)
 
           ### Fitur 100% Native & Tanpa Bug
-          - **Rebrand Melalitube**: Nama aplikasi **Melalitube**, ikon adaptive & notifikasi **logo Melalitube**, dan logo header kiri atas di dalam aplikasi **Melalitube** (Dark & Light theme).
+          - **Rebrand Melalitube Lengkap**: Nama aplikasi **Melalitube**, ikon launcher adaptive + ikon monokrom Material You (Android 13–16) + ikon notifikasi vektor **logo Melalitube**, serta logo header **Melalitube** (Dark & Light).
           - **Bebas Iklan Total (Ad-Free)**: Blokir iklan video, beranda, Shorts, & promo YouTube Premium.
           - **SponsorBlock / SponsorSkip**: Lewati sponsor, intro, outro, promosi diri & lompat ke sorotan secara otomatis.
           - **Putar Latar Belakang & PiP Native**: Audio tetap jalan saat layar mati + Picture-in-Picture asli Android.
-          - **Return YouTube Dislike, DeArrow / Thumbnail Alternatif, Antrean Video (Play Next Queue), Kualitas hingga 4K, Kecepatan hingga 5x, Kontrol Geser Brightness/Volume, Tema AMOLED**.
-          - **Spoof Video Streams** (anti buffering / error playback).
+          - **Fitur Premium Lengkap**: Return YouTube Dislike, DeArrow, Antrean Video (Play Next Queue), Kualitas hingga 4K, Kecepatan hingga 5x, Kontrol Geser Brightness/Volume, Skip Silence, Tema AMOLED Pure Black, Glass Menus.
+          - **Spoof Video Streams + PoToken**: Anti buffering / error playback.
           - **Login Akun Google Penuh** via **GmsCore (MicroG)** — file `GmsCore-MicroG-v0.3.13.2.apk` sudah disertakan di rilis ini!
 
           ### Cara Install
-          1. Install **GmsCore-MicroG-v0.3.13.2.apk** terlebih dahulu (untuk login akun Google).
-          2. Install **Melalitube-YouTube-v21.35.448-arm64.apk**.
-          3. Di dalam aplikasi, buka **Setelan → Morphe → Tampilan (Appearance)** untuk memastikan ikon & header **Melalitube** aktif, lalu nikmati!
-          EOF
-          )
+          1. Install **`GmsCore-MicroG-v0.3.13.2.apk`** terlebih dahulu (untuk login akun Google).
+          2. Install **`Melalitube-YouTube-v21.35.448-arm64.apk`**.
+          3. Buka **Melalitube** — ikon, nama aplikasi, iklan blocker, AMOLED dark, dan background playback langsung aktif otomatis! Untuk mengaktifkan logo header **Melalitube** di pojok kiri atas, buka **Setelan → Morphe → Tampilan (Appearance) → Header → Kustom (Custom)** lalu restart aplikasi.
+          """
+          pathlib.Path("out/release-notes.md").write_text(notes.strip() + "\n", encoding="utf-8")
+          PYEOF
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/Melalitube-YouTube-v21.35.448-arm64.apk out/GmsCore-MicroG-v0.3.13.2.apk --clobber
-            gh release edit "$TAG" --title "Melalitube YouTube Native ${TAG} (by Adhi)" --notes "$NOTES"
+            gh release edit "$TAG" --title "Melalitube YouTube Native ${TAG} (by Adhi)" --notes-file out/release-notes.md
           else
-            gh release create "$TAG" out/Melalitube-YouTube-v21.35.448-arm64.apk out/GmsCore-MicroG-v0.3.13.2.apk --title "Melalitube YouTube Native ${TAG} (by Adhi)" --notes "$NOTES"
+            gh release create "$TAG" out/Melalitube-YouTube-v21.35.448-arm64.apk out/GmsCore-MicroG-v0.3.13.2.apk --title "Melalitube YouTube Native ${TAG} (by Adhi)" --notes-file out/release-notes.md
           fi
