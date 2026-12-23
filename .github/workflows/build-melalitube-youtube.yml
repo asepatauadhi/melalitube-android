@@ -48,6 +48,16 @@ jobs:
 
       - name: Patch Native YouTube APK into Melalitube (arm64-v8a optimized)
         run: |
+          keytool -genkeypair -v \
+            -keystore work/melalitube.keystore \
+            -storepass melalitube-adhi \
+            -keypass melalitube-adhi \
+            -alias melalitube \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Melalitube by Adhi, OU=Melalitube, O=Adhi, L=Bali, C=ID"
+
           java -Xmx4g -jar work/morphe-cli.jar patch \
             work/youtube-stock.apk \
             -p work/patches.mpp \
